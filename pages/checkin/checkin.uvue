@@ -1,0 +1,361 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="screen-title-block">
+				<text class="screen-kicker">Check-In</text>
+				<text class="screen-title">Create a food memory</text>
+			</view>
+
+			<view class="create-card" @tap="choosePhoto">
+				<image v-if="previewPhoto.length > 0" class="upload-preview" :src="previewPhoto" mode="aspectFill"></image>
+				<view v-else class="upload-placeholder">
+					<text class="upload-text">Upload food photos</text>
+				</view>
+				<view class="upload-overlay" v-if="uploading">
+					<text class="upload-text">图片上传中...</text>
+				</view>
+			</view>
+
+			<view class="action-row">
+				<view class="action-card" @tap="choosePhoto">
+					<text class="action-title">拍照</text>
+					<text class="action-desc">现场记录这一餐</text>
+				</view>
+				<view class="action-card last" @tap="chooseAlbum">
+					<text class="action-title">相册</text>
+					<text class="action-desc">选择已有美食照片</text>
+				</view>
+			</view>
+
+			<view class="form-card">
+				<view class="form-row" @tap="searchRestaurant">
+					<text class="form-label">Restaurant</text>
+					<text class="form-value">{{ selectedShopName }}</text>
+				</view>
+				<view class="form-row" @tap="openMapPicker">
+					<text class="form-label">Location</text>
+					<text class="form-value">{{ selectedAddress }}</text>
+				</view>
+
+				<view class="rating-row">
+					<text class="form-label">Taste</text>
+					<view class="stars">
+						<text v-for="star in stars" :key="star" class="star" @tap="setTasteRating(star)">{{ star <= ratingTaste ? '★' : '☆' }}</text>
+					</view>
+				</view>
+				<view class="rating-row">
+					<text class="form-label">Env</text>
+					<view class="stars">
+						<text v-for="star in stars" :key="star" class="star" @tap="setEnvironmentRating(star)">{{ star <= ratingEnvironment ? '★' : '☆' }}</text>
+					</view>
+				</view>
+				<view class="rating-row">
+					<text class="form-label">Service</text>
+					<view class="stars">
+						<text v-for="star in stars" :key="star" class="star" @tap="setServiceRating(star)">{{ star <= ratingService ? '★' : '☆' }}</text>
+					</view>
+				</view>
+
+				<view class="tag-row">
+					<text
+						class="tag"
+						v-for="tag in tagOptions"
+						:key="tag.id"
+						:class="{ active: selectedTagIds.includes(tag.id) }"
+						@tap="toggleTag(tag.id)"
+					>{{ tag.name }}</text>
+				</view>
+
+				<textarea class="note-input" v-model="commentText" maxlength="500" placeholder="写下这次探店记忆，至少 10 个字..."></textarea>
+				<text class="counter-text">{{ commentText.length }}/500</text>
+
+				<view class="action-row">
+					<view class="action-card" @tap="generateReview">
+						<text class="action-title">AI 辅助文案</text>
+						<text class="action-desc">基于当前内容润色</text>
+					</view>
+					<view class="action-card last" @tap="saveDraft">
+						<text class="action-title">存草稿</text>
+						<text class="action-desc">稍后继续编辑</text>
+					</view>
+				</view>
+				<button class="primary-button full" :disabled="publishing || uploading" @tap="submitCheckin">{{ publishButtonText }}</button>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getCheckinTags, publishCheckin, searchShops, uploadCheckinImage } from '../../services/checkinService'
+
+	type Shop = {
+		id: number
+		name: string
+		address: string
+		cityCode: string
+		lng: number
+		lat: number
+	}
+
+	type FoodTag = {
+		id: number
+		name: string
+		color: string
+	}
+
+	type UploadedImage = {
+		localPath: string
+		ossKey: string
+		thumbOssKey: string
+		sortOrder: number
+	}
+
+	const DRAFT_KEY = 'foodtrace_checkin_draft_v1'
+
+	const selectedShopId = ref(0)
+	const selectedShopName = ref('请选择店铺')
+	const selectedAddress = ref('选择店铺后自动带出地址')
+	const cityCode = ref('hangzhou')
+	const lng = ref(0)
+	const lat = ref(0)
+	const images = ref<UploadedImage[]>([])
+	const previewPhoto = computed<string>(() => {
+		if (images.value.length == 0) return ''
+		return images.value[0].localPath
+	})
+	const ratingTaste = ref(5)
+	const ratingEnvironment = ref(5)
+	const ratingService = ref(5)
+	const commentText = ref('')
+	const stars = [1, 2, 3, 4, 5]
+	const tagOptions = ref<FoodTag[]>([])
+	const selectedTagIds = ref<number[]>([])
+	const uploading = ref(false)
+	const publishing = ref(false)
+	const publishButtonText = computed<string>(() => publishing.value ? 'Publishing...' : 'Publish check-in')
+
+	onLoad(() => {
+		loadDraft()
+		loadTags()
+		locateUser()
+	})
+
+	function locateUser() {
+		uni.getLocation({
+			type: 'gcj02',
+			success: (res) => {
+				lat.value = res.latitude
+				lng.value = res.longitude
+			}
+		})
+	}
+
+	function choosePhoto() {
+		chooseImage(['camera'])
+	}
+
+	function chooseAlbum() {
+		chooseImage(['album'])
+	}
+
+	function chooseImage(sourceType: string[]) {
+		uni.chooseImage({
+			count: 9 - images.value.length,
+			sourceType,
+			success: (res) => {
+				const paths = res.tempFilePaths
+				for (let i = 0; i < paths.length; i++) {
+					uploadImage(paths[i])
+				}
+			}
+		})
+	}
+
+	function uploadImage(localPath: string) {
+		uploading.value = true
+		const sortOrder = images.value.length
+		uploadCheckinImage(localPath, sortOrder).then((uploaded) => {
+			images.value = images.value.concat([{
+				localPath,
+				ossKey: uploaded.ossKey,
+				thumbOssKey: uploaded.thumbOssKey || '',
+				sortOrder
+			}])
+			saveDraft()
+		}).catch(() => {
+				uni.showToast({ title: '图片上传失败', icon: 'none' })
+		}).finally(() => {
+				uploading.value = false
+		})
+	}
+
+	function searchRestaurant() {
+		searchShops('', cityCode.value, lat.value, lng.value).then((shops) => {
+				if (shops.length == 0) {
+					uni.showToast({ title: '暂无可选店铺，请先创建店铺', icon: 'none' })
+					return
+				}
+				uni.showActionSheet({
+					itemList: shops.map((shop) => shop.name),
+					success: (action) => {
+						const shop = shops[action.tapIndex]
+						selectShop(shop)
+					}
+				})
+		}).catch(() => {
+				uni.showToast({ title: '店铺加载失败', icon: 'none' })
+		})
+	}
+
+	function selectShop(shop: Shop) {
+		selectedShopId.value = shop.id
+		selectedShopName.value = shop.name
+		selectedAddress.value = shop.address
+		cityCode.value = shop.cityCode
+		lng.value = shop.lng
+		lat.value = shop.lat
+		saveDraft()
+	}
+
+	function openMapPicker() {
+		uni.switchTab({ url: '/pages/map/map' })
+	}
+
+	function setTasteRating(value: number) {
+		ratingTaste.value = value
+		saveDraft()
+	}
+
+	function setEnvironmentRating(value: number) {
+		ratingEnvironment.value = value
+		saveDraft()
+	}
+
+	function setServiceRating(value: number) {
+		ratingService.value = value
+		saveDraft()
+	}
+
+	function toggleTag(tagId: number) {
+		if (selectedTagIds.value.includes(tagId)) {
+			selectedTagIds.value = selectedTagIds.value.filter((item) => item != tagId)
+		} else if (selectedTagIds.value.length < 5) {
+			selectedTagIds.value = selectedTagIds.value.concat([tagId])
+		} else {
+			uni.showToast({ title: '最多选择 5 个标签', icon: 'none' })
+		}
+		saveDraft()
+	}
+
+	function loadTags() {
+		getCheckinTags().then((tags) => {
+				tagOptions.value = tags as FoodTag[]
+		})
+	}
+
+	function generateReview() {
+		if (commentText.value.length == 0) {
+			uni.showToast({ title: '先写一点内容，再使用润色', icon: 'none' })
+			return
+		}
+		commentText.value = commentText.value + ' 这家店适合放进周末美食路线，味道和体验都值得记录。'
+		saveDraft()
+	}
+
+	function saveDraft() {
+		uni.setStorageSync(DRAFT_KEY, JSON.stringify({
+			selectedShopId: selectedShopId.value,
+			selectedShopName: selectedShopName.value,
+			selectedAddress: selectedAddress.value,
+			cityCode: cityCode.value,
+			lng: lng.value,
+			lat: lat.value,
+			images: images.value,
+			ratingTaste: ratingTaste.value,
+			ratingEnvironment: ratingEnvironment.value,
+			ratingService: ratingService.value,
+			commentText: commentText.value,
+			selectedTagIds: selectedTagIds.value
+		}))
+		uni.showToast({ title: '已保存草稿', icon: 'success' })
+	}
+
+	function loadDraft() {
+		const raw = uni.getStorageSync(DRAFT_KEY) as string
+		if (raw.length == 0) return
+		const draft = JSON.parse(raw) as any
+		selectedShopId.value = draft.selectedShopId as number
+		selectedShopName.value = draft.selectedShopName as string
+		selectedAddress.value = draft.selectedAddress as string
+		cityCode.value = draft.cityCode as string
+		lng.value = draft.lng as number
+		lat.value = draft.lat as number
+		images.value = draft.images as UploadedImage[]
+		ratingTaste.value = draft.ratingTaste as number
+		ratingEnvironment.value = draft.ratingEnvironment as number
+		ratingService.value = draft.ratingService as number
+		commentText.value = draft.commentText as string
+		selectedTagIds.value = draft.selectedTagIds as number[]
+	}
+
+	function submitCheckin() {
+		if (images.value.length == 0) {
+			uni.showToast({ title: '请至少上传 1 张图片', icon: 'none' })
+			return
+		}
+		if (selectedShopId.value == 0) {
+			uni.showToast({ title: '请选择店铺', icon: 'none' })
+			return
+		}
+		if (commentText.value.length < 10) {
+			uni.showToast({ title: '探店内容至少 10 个字', icon: 'none' })
+			return
+		}
+		publishing.value = true
+		const ratingOverall = Number(((ratingTaste.value + ratingEnvironment.value + ratingService.value) / 3).toFixed(1))
+		publishCheckin({
+				shopId: selectedShopId.value,
+				foodIds: [],
+				tagIds: selectedTagIds.value,
+				ratingTaste: ratingTaste.value,
+				ratingEnvironment: ratingEnvironment.value,
+				ratingService: ratingService.value,
+				ratingOverall,
+				note: commentText.value,
+				cityCode: cityCode.value,
+				address: selectedAddress.value,
+				lng: lng.value,
+				lat: lat.value,
+				images: images.value.map((item) => ({
+					ossKey: item.ossKey,
+					thumbOssKey: item.thumbOssKey,
+					sortOrder: item.sortOrder
+				}))
+		}).then(() => {
+					uni.removeStorageSync(DRAFT_KEY)
+					uni.showToast({ title: '打卡已发布', icon: 'success' })
+		}).catch(() => {
+				uni.showToast({ title: '发布失败，请稍后重试', icon: 'none' })
+		}).finally(() => {
+				publishing.value = false
+		})
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+
+	.upload-placeholder {
+		height: 100%;
+		align-items: center;
+		justify-content: center;
+		background-color: #f1ebe4;
+	}
+
+	.counter-text {
+		margin-top: 6px;
+		text-align: right;
+		color: #8f8580;
+		font-size: 12px;
+	}
+</style>

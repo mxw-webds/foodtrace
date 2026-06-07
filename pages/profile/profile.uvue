@@ -1,0 +1,265 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="loadProfile">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view class="login-strip" v-if="showLoginEntry">
+				<view class="login-copy">
+					<text class="login-title">未登录</text>
+					<text class="login-desc">登录后同步打卡、收藏和成长等级</text>
+				</view>
+				<button class="login-button" :disabled="loggingIn" @tap="manualLogin">{{ loginButtonText }}</button>
+			</view>
+
+			<view class="skeleton-card" v-if="loading">
+				<view class="skeleton-line wide"></view>
+				<view class="skeleton-line"></view>
+				<view class="skeleton-photo"></view>
+			</view>
+
+			<view class="empty-card" v-else-if="needLogin">
+				<text class="empty-title">登录后查看你的食迹</text>
+				<text class="empty-desc">同步打卡、收藏、成长等级和年度美食足迹。</text>
+				<button class="primary-button full" :disabled="loggingIn" @tap="manualLogin">{{ loginButtonText }}</button>
+			</view>
+
+			<view v-else>
+				<view class="profile-card">
+					<image class="profile-bg" src="/static/foodtrace-phone-map.jpg" mode="aspectFill"></image>
+					<view class="profile-dim"></view>
+					<view class="profile-content">
+						<image class="profile-avatar" :src="avatarUrl" mode="aspectFill" @tap="changeAvatar"></image>
+						<text class="profile-name">{{ nickname }}</text>
+						<text class="profile-bio">{{ levelTitle }} · {{ bio }}</text>
+					</view>
+				</view>
+
+				<view class="level-card">
+					<view class="level-row">
+						<text class="level-title">{{ levelTitle }}</text>
+						<text class="level-value">{{ progressText }}</text>
+					</view>
+					<view class="progress-track">
+						<view class="progress-fill" :style="{ width: progressText }"></view>
+					</view>
+					<text class="discovery-desc">{{ nextHint }}</text>
+				</view>
+
+				<view class="progress-grid">
+					<view class="progress-card">
+						<text class="progress-value">{{ statistics.checkinCount }}</text>
+						<text class="progress-label">Check-ins</text>
+					</view>
+					<view class="progress-card">
+						<text class="progress-value">{{ statistics.favoriteCount }}</text>
+						<text class="progress-label">Saved</text>
+					</view>
+					<view class="progress-card last">
+						<text class="progress-value">{{ statistics.cityCount }}</text>
+						<text class="progress-label">Cities</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">Achievements</text>
+					<text class="section-action" @tap="openJourney">成长体系</text>
+				</view>
+				<view class="badge-row">
+					<view class="badge-card" v-for="badge in achievements" :key="badge.id">
+						<text class="badge-title">{{ badge.title }}</text>
+						<text class="collection-desc">{{ badge.description }}</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">我的打卡</text>
+				</view>
+				<view class="feed-card compact" v-for="item in checkins" :key="item.id" @tap="openCheckinDetail(item.id)">
+					<image class="compact-photo" :src="item.imageUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ item.shopName }}</text>
+						<text class="post-location">{{ item.createdAt }} · {{ item.likeCount }} 赞</text>
+						<text class="post-review">{{ item.note }}</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">我的收藏</text>
+				</view>
+				<view class="feed-card compact" v-for="shop in favorites" :key="shop.id" @tap="openShop(shop.id)">
+					<image class="compact-photo" :src="shop.coverUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ shop.name }}</text>
+						<text class="post-location">{{ shop.address }}</text>
+						<text class="rating-pill small">{{ shop.avgRating }}</text>
+					</view>
+				</view>
+
+				<view class="settings-card">
+					<view class="settings-row" v-for="item in settings" :key="item" @tap="openSetting(item)">
+						<text class="settings-title">{{ item }}</text>
+						<text class="settings-arrow">›</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getProfileMe } from '../../api/profile'
+	import { autoWechatLogin, getAuthToken } from '../../services/authService'
+
+	type ProfileStats = {
+		checkinCount: number
+		likeCount: number
+		commentCount: number
+		favoriteCount: number
+		shopCount: number
+		cityCount: number
+	}
+	type Achievement = { id: string; title: string; description: string; unlocked: boolean }
+	type ProfileCheckin = { id: number; shopName: string; imageUrl: string; ratingOverall: number; note: string; likeCount: number; commentCount: number; createdAt: string }
+	type FavoriteShop = { id: number; name: string; address: string; coverUrl: string; avgRating: number; createdAt: string }
+
+	const loading = ref(true)
+	const loggingIn = ref(false)
+	const needLogin = ref(false)
+	const statusMessage = ref('')
+	const nickname = ref('食迹用户')
+	const avatarUrl = ref('/static/logo.png')
+	const bio = ref('Collecting food memories across cities.')
+	const levelTitle = ref('Lv1 新手吃货')
+	const progress = ref(0)
+	const nextHint = ref('')
+	const statistics = ref<ProfileStats>({ checkinCount: 0, likeCount: 0, commentCount: 0, favoriteCount: 0, shopCount: 0, cityCount: 0 })
+	const achievements = ref<Achievement[]>([])
+	const checkins = ref<ProfileCheckin[]>([])
+	const favorites = ref<FavoriteShop[]>([])
+	const settings = ['个人资料', '通知设置', '隐私设置', '缓存管理', '关于 FoodTrace']
+	const progressText = computed<string>(() => progress.value + '%')
+	const loginButtonText = computed<string>(() => loggingIn.value ? '登录中...' : '微信登录')
+	const showLoginEntry = computed<boolean>(() => getAuthToken().length == 0 || needLogin.value)
+
+	onLoad(() => {
+		loadProfile()
+	})
+
+	function loadProfile() {
+		loading.value = true
+		needLogin.value = false
+		statusMessage.value = ''
+		getProfileMe().then((data) => {
+			needLogin.value = false
+			nickname.value = data.user.nickname as string
+			avatarUrl.value = data.user.avatarUrl as string
+			bio.value = data.user.bio as string
+			levelTitle.value = data.level.title as string
+			progress.value = Number(data.level.progress)
+			nextHint.value = data.level.nextHint as string
+			statistics.value = data.statistics as ProfileStats
+			achievements.value = data.achievements as Achievement[]
+			checkins.value = data.recentCheckins as ProfileCheckin[]
+			favorites.value = data.favorites as FavoriteShop[]
+		}).catch((error) => {
+			if (error.code == 'UNAUTHORIZED') {
+				needLogin.value = true
+				statusMessage.value = ''
+				return
+			}
+			statusMessage.value = '个人主页加载失败，点击重试'
+		}).finally(() => {
+			loading.value = false
+		})
+	}
+
+	function manualLogin() {
+		loggingIn.value = true
+		statusMessage.value = ''
+		autoWechatLogin().then(() => {
+			needLogin.value = false
+			uni.showToast({ title: '登录成功', icon: 'success' })
+			loadProfile()
+		}).catch(() => {
+			needLogin.value = true
+			statusMessage.value = '登录失败，点击下方按钮重试'
+		}).finally(() => {
+			loggingIn.value = false
+		})
+	}
+
+	function changeAvatar() {
+		uni.chooseImage({
+			count: 1,
+			sourceType: ['album', 'camera'],
+			success: () => {
+				uni.showToast({ title: '头像上传使用 OSS 签名，接口已预留', icon: 'none' })
+			}
+		})
+	}
+
+	function openJourney() {
+		uni.switchTab({ url: '/pages/journey/journey' })
+	}
+
+	function openCheckinDetail(id: number) {
+		uni.navigateTo({ url: '/pages/checkin-detail/checkin-detail?checkinId=' + id })
+	}
+
+	function openShop(id: number) {
+		uni.navigateTo({ url: '/pages/shop-detail/shop-detail?shopId=' + id })
+	}
+
+	function openSetting(item: string) {
+		let type = 'about'
+		if (item == '个人资料') type = 'profile'
+		else if (item == '通知设置') type = 'notification'
+		else if (item == '隐私设置') type = 'privacy'
+		else if (item == '缓存管理') type = 'cache'
+		uni.navigateTo({ url: '/pages/profile-settings/profile-settings?type=' + type })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+
+	.login-strip {
+		margin-top: 18rpx;
+		padding: 20rpx;
+		border-radius: 30rpx;
+		background-color: #ffffff;
+		flex-direction: row;
+		align-items: center;
+	}
+
+	.login-copy {
+		flex: 1;
+	}
+
+	.login-title {
+		display: block;
+		color: #171412;
+		font-size: 27rpx;
+		font-weight: 900;
+	}
+
+	.login-desc {
+		display: block;
+		margin-top: 6rpx;
+		color: #8f8580;
+		font-size: 21rpx;
+	}
+
+	.login-button {
+		margin: 0;
+		padding-left: 26rpx;
+		padding-right: 26rpx;
+		border-radius: 999rpx;
+		color: #ffffff;
+		background-color: #ff5a3c;
+		font-size: 23rpx;
+		line-height: 2.4;
+	}
+</style>

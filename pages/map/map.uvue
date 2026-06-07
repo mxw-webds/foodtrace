@@ -1,0 +1,204 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="screen-title-block">
+				<text class="screen-kicker">Map</text>
+				<text class="screen-title">Your food world</text>
+			</view>
+
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="reload">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view class="map-screen">
+				<map
+					id="foodtrace-map"
+					class="native-map"
+					:latitude="lat"
+					:longitude="lng"
+					:scale="mapScale"
+					:markers="markers"
+					:show-location="true"
+					:subkey="tencentMapSubKey"
+					@markertap="onMarkerTap"
+				></map>
+				<view class="map-header">
+					<text class="screen-kicker light">Food Map</text>
+					<text class="map-title">{{ mapTitle }}</text>
+				</view>
+			</view>
+
+			<view class="map-filter-row">
+				<text class="map-filter" v-for="filter in filters" :key="filter.value" :class="{ active: activeFilter == filter.value }" @tap="setFilter(filter.value)">{{ filter.label }}</text>
+			</view>
+
+			<view class="skeleton-card" v-if="loading">
+				<view class="skeleton-line wide"></view>
+				<view class="skeleton-line"></view>
+			</view>
+
+			<view class="bottom-sheet" v-else>
+				<view class="sheet-handle"></view>
+				<view class="section-head">
+					<text class="section-title">{{ activeFilterLabel }}餐厅</text>
+					<text class="section-action" @tap="openCheckin">去打卡</text>
+				</view>
+				<view class="empty-card" v-if="visiblePlaces.length == 0">
+					<text class="empty-title">当前范围没有店铺</text>
+					<text class="empty-desc">换个筛选或稍后再试。</text>
+				</view>
+				<view class="route-card" v-for="place in visiblePlaces" :key="place.id" @tap="openShop(place.id)">
+					<view class="route-dot"></view>
+					<view class="route-copy">
+						<text class="record-name">{{ place.name }}</text>
+						<text class="record-desc">{{ place.primaryTag }} · {{ place.distanceText }} · {{ place.checkinCount }} 次打卡</text>
+					</view>
+					<text class="rating-pill small">{{ place.avgRating }}</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getMapShops } from '../../api/map'
+	import { DEFAULT_CITY, TENCENT_MAP_SUBKEY } from '../../config/runtime'
+
+	type MapFilter = { label: string; value: string }
+	type MapPlace = {
+		id: number
+		name: string
+		address: string
+		lng: number
+		lat: number
+		markerType: string
+		distanceText: string
+		avgRating: number
+		checkinCount: number
+		isFavorited: boolean
+		hasVisited: boolean
+		primaryTag: string
+	}
+	type NativeMarker = {
+		id: number
+		latitude: number
+		longitude: number
+		title: string
+		width: number
+		height: number
+	}
+
+	const tencentMapSubKey = TENCENT_MAP_SUBKEY
+	const mapScale = ref(14)
+	const filters: MapFilter[] = [
+		{ label: '附近', value: 'nearby' },
+		{ label: '想去', value: 'favorite' },
+		{ label: '已去', value: 'visited' },
+		{ label: '路线', value: 'route' },
+		{ label: '热力图', value: 'heatmap' }
+	]
+	const activeFilter = ref('nearby')
+	const selectedName = ref('')
+	const cityCode = ref(DEFAULT_CITY.code)
+	const lat = ref(DEFAULT_CITY.lat)
+	const lng = ref(DEFAULT_CITY.lng)
+	const loading = ref(true)
+	const statusMessage = ref('')
+	const places = ref<MapPlace[]>([])
+	const markers = computed<NativeMarker[]>(() => {
+		return visiblePlaces.value.map((place) => ({
+			id: place.id,
+			latitude: place.lat,
+			longitude: place.lng,
+			title: place.name,
+			width: place.markerType == 'hot' ? 38 : 32,
+			height: place.markerType == 'hot' ? 38 : 32
+		}))
+	})
+
+	const activeFilterLabel = computed<string>(() => {
+		const item = filters.find((filter) => filter.value == activeFilter.value)
+		return item == null ? '附近' : item.label
+	})
+	const mapTitle = computed<string>(() => {
+		if (activeFilter.value == 'heatmap') return '你最常探索的美食区域'
+		return selectedName.value.length > 0 ? selectedName.value + ' · personal adventure map' : '附近值得去的店'
+	})
+	const visiblePlaces = computed<MapPlace[]>(() => {
+		if (activeFilter.value == 'favorite') return places.value.filter((item) => item.isFavorited)
+		if (activeFilter.value == 'visited') return places.value.filter((item) => item.hasVisited)
+		if (activeFilter.value == 'heatmap') return places.value.filter((item) => item.markerType == 'hot')
+		return places.value
+	})
+
+	onLoad(() => {
+		locateAndLoad()
+	})
+
+	function locateAndLoad() {
+		uni.getLocation({
+			type: 'gcj02',
+			success: (res) => {
+				lat.value = res.latitude
+				lng.value = res.longitude
+				loadPlaces()
+			},
+			fail: () => {
+				statusMessage.value = '定位失败，已展示默认城市地图，点击重试'
+				loadPlaces()
+			}
+		})
+	}
+
+	function loadPlaces() {
+		loading.value = true
+		getMapShops({ cityCode: cityCode.value, lat: lat.value, lng: lng.value, radius: 5000, filter: activeFilter.value }).then((shops) => {
+			places.value = shops as MapPlace[]
+			selectedName.value = places.value.length > 0 ? places.value[0].name : ''
+		}).catch(() => {
+			statusMessage.value = '地图店铺加载失败，点击重试'
+		}).finally(() => {
+			loading.value = false
+		})
+	}
+
+	function reload() {
+		statusMessage.value = ''
+		locateAndLoad()
+	}
+
+	function setFilter(filter: string) {
+		activeFilter.value = filter
+		loadPlaces()
+	}
+
+	function onMarkerTap(event: any) {
+		const markerId = Number(event.detail.markerId)
+		const place = places.value.find((item) => item.id == markerId)
+		if (place != null) {
+			selectedName.value = place.name
+			lat.value = place.lat
+			lng.value = place.lng
+		}
+	}
+
+	function openShop(id: number) {
+		uni.navigateTo({ url: '/pages/shop-detail/shop-detail?shopId=' + id })
+	}
+
+	function openCheckin() {
+		uni.switchTab({ url: '/pages/checkin/checkin' })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+
+	.native-map {
+		position: absolute;
+		left: 0;
+		top: 0;
+		width: 100%;
+		height: 100%;
+	}
+</style>

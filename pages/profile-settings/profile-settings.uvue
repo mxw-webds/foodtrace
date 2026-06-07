@@ -1,0 +1,177 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="screen-title-block">
+				<text class="screen-kicker">Settings</text>
+				<text class="screen-title">{{ pageTitle }}</text>
+			</view>
+
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="loadProfile">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view class="form-card" v-if="settingType == 'profile'">
+				<view class="form-row">
+					<text class="form-label">昵称</text>
+					<input class="setting-input" v-model="nickname" maxlength="40" placeholder="输入昵称" />
+				</view>
+				<textarea class="note-input" v-model="bio" maxlength="120" placeholder="写一句你的美食签名"></textarea>
+				<button class="primary-button full" :disabled="saving" @tap="saveProfileForm">{{ saveButtonText }}</button>
+			</view>
+
+			<view class="settings-card" v-else-if="settingType == 'notification'">
+				<view class="settings-row">
+					<text class="settings-title">打卡互动提醒</text>
+					<switch :checked="likeNotice" @change="toggleLikeNotice" />
+				</view>
+				<view class="settings-row">
+					<text class="settings-title">附近热门提醒</text>
+					<switch :checked="nearbyNotice" @change="toggleNearbyNotice" />
+				</view>
+				<text class="empty-desc">通知偏好会保存在本机，后续接入订阅消息后同步到服务端。</text>
+			</view>
+
+			<view class="settings-card" v-else-if="settingType == 'privacy'">
+				<view class="settings-row" @tap="setVisibility('public')">
+					<text class="settings-title">默认公开打卡</text>
+					<text class="settings-arrow">{{ visibility == 'public' ? '已选' : '›' }}</text>
+				</view>
+				<view class="settings-row" @tap="setVisibility('friends')">
+					<text class="settings-title">仅朋友可见</text>
+					<text class="settings-arrow">{{ visibility == 'friends' ? '已选' : '›' }}</text>
+				</view>
+				<view class="settings-row" @tap="setVisibility('private')">
+					<text class="settings-title">仅自己可见</text>
+					<text class="settings-arrow">{{ visibility == 'private' ? '已选' : '›' }}</text>
+				</view>
+			</view>
+
+			<view class="settings-card" v-else-if="settingType == 'cache'">
+				<view class="settings-row">
+					<text class="settings-title">草稿缓存</text>
+					<text class="settings-arrow">{{ draftState }}</text>
+				</view>
+				<button class="primary-button full" @tap="clearCache">清理本地缓存</button>
+			</view>
+
+			<view class="report-card" v-else>
+				<text class="report-title">FoodTrace 2.0</text>
+				<text class="report-desc">食迹帮助你发现值得去的美食，记录打卡、收藏店铺，并生成自己的城市美食足迹。</text>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getProfileMe, updateProfileMe } from '../../api/profile'
+
+	const NOTICE_KEY = 'foodtrace_notice_settings_v1'
+	const PRIVACY_KEY = 'foodtrace_privacy_default_v1'
+	const DRAFT_KEY = 'foodtrace_checkin_draft_v1'
+
+	const settingType = ref('profile')
+	const statusMessage = ref('')
+	const saving = ref(false)
+	const nickname = ref('')
+	const bio = ref('')
+	const likeNotice = ref(true)
+	const nearbyNotice = ref(false)
+	const visibility = ref('public')
+	const draftState = ref('无草稿')
+
+	const pageTitle = computed<string>(() => {
+		if (settingType.value == 'profile') return '个人资料'
+		if (settingType.value == 'notification') return '通知设置'
+		if (settingType.value == 'privacy') return '隐私设置'
+		if (settingType.value == 'cache') return '缓存管理'
+		return '关于 FoodTrace'
+	})
+	const saveButtonText = computed<string>(() => saving.value ? '保存中...' : '保存资料')
+
+	onLoad((query) => {
+		settingType.value = String(query['type'] || 'profile')
+		loadLocalSettings()
+		if (settingType.value == 'profile') {
+			loadProfile()
+		}
+	})
+
+	function loadProfile() {
+		statusMessage.value = ''
+		getProfileMe().then((data) => {
+			nickname.value = data.user.nickname
+			bio.value = data.user.bio
+		}).catch((error) => {
+			statusMessage.value = error.code == 'UNAUTHORIZED' ? '请先到我的页面登录' : '资料加载失败，点击重试'
+		})
+	}
+
+	function saveProfileForm() {
+		if (nickname.value.trim().length == 0) {
+			uni.showToast({ title: '昵称不能为空', icon: 'none' })
+			return
+		}
+		saving.value = true
+		updateProfileMe({ nickname: nickname.value, bio: bio.value }).then(() => {
+			uni.showToast({ title: '已保存', icon: 'success' })
+		}).catch(() => {
+			uni.showToast({ title: '保存失败', icon: 'none' })
+		}).finally(() => {
+			saving.value = false
+		})
+	}
+
+	function loadLocalSettings() {
+		const noticeRaw = uni.getStorageSync(NOTICE_KEY) as string
+		if (noticeRaw.length > 0) {
+			const notice = JSON.parse(noticeRaw) as any
+			likeNotice.value = notice.likeNotice as boolean
+			nearbyNotice.value = notice.nearbyNotice as boolean
+		}
+		const savedVisibility = uni.getStorageSync(PRIVACY_KEY) as string
+		if (savedVisibility.length > 0) visibility.value = savedVisibility
+		const draftRaw = uni.getStorageSync(DRAFT_KEY) as string
+		draftState.value = draftRaw.length > 0 ? '有未发布草稿' : '无草稿'
+	}
+
+	function saveNoticeSettings() {
+		uni.setStorageSync(NOTICE_KEY, JSON.stringify({
+			likeNotice: likeNotice.value,
+			nearbyNotice: nearbyNotice.value
+		}))
+	}
+
+	function toggleLikeNotice(event: any) {
+		likeNotice.value = event.detail.value as boolean
+		saveNoticeSettings()
+	}
+
+	function toggleNearbyNotice(event: any) {
+		nearbyNotice.value = event.detail.value as boolean
+		saveNoticeSettings()
+	}
+
+	function setVisibility(value: string) {
+		visibility.value = value
+		uni.setStorageSync(PRIVACY_KEY, value)
+		uni.showToast({ title: '已更新默认可见范围', icon: 'success' })
+	}
+
+	function clearCache() {
+		uni.removeStorageSync(DRAFT_KEY)
+		draftState.value = '无草稿'
+		uni.showToast({ title: '缓存已清理', icon: 'success' })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+
+	.setting-input {
+		flex: 1;
+		height: 72rpx;
+		text-align: right;
+		color: #171412;
+		font-size: 25rpx;
+	}
+</style>

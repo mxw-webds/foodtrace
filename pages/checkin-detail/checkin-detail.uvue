@@ -1,0 +1,241 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="loadDetail">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view class="skeleton-card" v-if="loading">
+				<view class="skeleton-line wide"></view>
+				<view class="skeleton-line"></view>
+				<view class="skeleton-photo"></view>
+			</view>
+
+			<view class="empty-card" v-else-if="notFound">
+				<text class="empty-title">这条打卡不存在</text>
+				<text class="empty-desc">内容可能已删除或正在审核中。</text>
+				<button class="primary-button full" @tap="backToExplore">回到探索</button>
+			</view>
+
+			<view v-else>
+				<view class="feed-card">
+					<view class="post-head">
+						<image class="avatar" :src="authorAvatar" mode="aspectFill"></image>
+						<view class="post-user">
+							<text class="user-name">{{ authorName }}</text>
+							<text class="post-location">{{ createdAt }}</text>
+						</view>
+						<text class="rating-pill">{{ ratingOverall }}</text>
+					</view>
+
+					<image class="post-photo" v-if="coverImage.length > 0" :src="coverImage" mode="aspectFill" @tap="previewImages"></image>
+
+					<view class="post-body">
+						<text class="restaurant-name" @tap="openShop">{{ shopName }}</text>
+						<text class="post-location">{{ shopAddress }}</text>
+						<text class="post-review">{{ note }}</text>
+						<view class="tag-row">
+							<text class="tag" v-for="food in foods" :key="food.id">{{ food.name }}</text>
+							<text class="tag active" v-for="tag in tags" :key="tag.id">{{ tag.name }}</text>
+						</view>
+					</view>
+				</view>
+
+				<view class="stats-strip">
+					<view class="stat-item" @tap="toggleLike">
+						<text class="stat-value">{{ likeCount }}</text>
+						<text class="stat-label">{{ likeText }}</text>
+					</view>
+					<view class="stat-item">
+						<text class="stat-value">{{ commentCount }}</text>
+						<text class="stat-label">评论</text>
+					</view>
+					<view class="stat-item last" @tap="openCheckin">
+						<text class="stat-value">+</text>
+						<text class="stat-label">我也打卡</text>
+					</view>
+				</view>
+
+				<view class="form-card">
+					<textarea class="note-input" v-model="commentInput" maxlength="300" placeholder="写下你的评论..."></textarea>
+					<button class="primary-button full" @tap="submitComment">发表评论</button>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">最新评论</text>
+				</view>
+				<view class="feed-card" v-for="comment in comments" :key="comment.id">
+					<view class="post-head">
+						<image class="avatar" :src="comment.avatarUrl" mode="aspectFill"></image>
+						<view class="post-user">
+							<text class="user-name">{{ comment.userName }}</text>
+							<text class="post-location">{{ comment.createdAt }}</text>
+						</view>
+					</view>
+					<view class="post-body">
+						<text class="post-review">{{ comment.content }}</text>
+					</view>
+				</view>
+				<button class="primary-button full" v-if="hasMoreComments" @tap="loadMoreComments">加载更多评论</button>
+
+				<view class="section-head">
+					<text class="section-title">同店更多打卡</text>
+				</view>
+				<view class="feed-card compact" v-for="item in related" :key="item.id" @tap="openRelated(item.id)">
+					<image class="compact-photo" :src="item.imageUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ item.ratingOverall }}</text>
+						<text class="post-location">{{ item.note }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { createCheckinComment, getCheckinComments, getCheckinDetail, getRelatedCheckins, likeCheckin, unlikeCheckin } from '../../api/checkinDetail'
+
+	type Food = { id: number; name: string }
+	type Tag = { id: number; name: string; color: string }
+	type CommentItem = { id: number; userName: string; avatarUrl: string; content: string; createdAt: string }
+	type RelatedItem = { id: number; imageUrl: string; ratingOverall: number; note: string }
+
+	const checkinId = ref(0)
+	const shopId = ref(0)
+	const loading = ref(true)
+	const notFound = ref(false)
+	const statusMessage = ref('')
+	const authorName = ref('')
+	const authorAvatar = ref('')
+	const createdAt = ref('')
+	const shopName = ref('')
+	const shopAddress = ref('')
+	const note = ref('')
+	const images = ref<string[]>([])
+	const coverImage = computed<string>(() => images.value.length > 0 ? images.value[0] : '')
+	const ratingOverall = ref(0)
+	const foods = ref<Food[]>([])
+	const tags = ref<Tag[]>([])
+	const likeCount = ref(0)
+	const commentCount = ref(0)
+	const isLiked = ref(false)
+	const likeText = computed<string>(() => isLiked.value ? '已点赞' : '点赞')
+	const comments = ref<CommentItem[]>([])
+	const related = ref<RelatedItem[]>([])
+	const commentInput = ref('')
+	const nextCursor = ref('')
+	const hasMoreComments = ref(false)
+
+	onLoad((query) => {
+		checkinId.value = Number(query['checkinId'] || query['id'] || 0)
+		loadDetail()
+	})
+
+	function loadDetail() {
+		if (checkinId.value == 0) {
+			notFound.value = true
+			loading.value = false
+			return
+		}
+		loading.value = true
+		statusMessage.value = ''
+		getCheckinDetail(checkinId.value).then((detail) => {
+				authorName.value = detail.author.nickname as string
+				authorAvatar.value = detail.author.avatarUrl as string
+				createdAt.value = detail.createdAt as string
+				shopId.value = Number(detail.shop.id)
+				shopName.value = detail.shop.name as string
+				shopAddress.value = detail.shop.address as string
+				note.value = detail.note as string
+				images.value = detail.images as string[]
+				ratingOverall.value = Number(detail.ratingOverall)
+				foods.value = detail.foods as Food[]
+				tags.value = detail.tags as Tag[]
+				likeCount.value = Number(detail.likeCount)
+				commentCount.value = Number(detail.commentCount)
+				isLiked.value = detail.isLiked as boolean
+				loadComments(true)
+				loadRelated()
+		}).catch((error) => {
+				if (error.code == 'CHECKIN_NOT_FOUND') {
+					notFound.value = true
+					return
+				}
+				statusMessage.value = '打卡详情加载失败，点击重试'
+		}).finally(() => {
+				loading.value = false
+		})
+	}
+
+	function loadComments(reset: boolean) {
+		getCheckinComments(checkinId.value, reset ? '' : nextCursor.value).then((page) => {
+				const items = page.items as CommentItem[]
+				comments.value = reset ? items : comments.value.concat(items)
+				nextCursor.value = page.nextCursor as string
+				hasMoreComments.value = page.hasMore as boolean
+		})
+	}
+
+	function loadRelated() {
+		getRelatedCheckins(checkinId.value).then((items) => {
+				related.value = items as RelatedItem[]
+		})
+	}
+
+	function toggleLike() {
+		const request = isLiked.value ? unlikeCheckin(checkinId.value) : likeCheckin(checkinId.value)
+		request.then(() => {
+					isLiked.value = !isLiked.value
+					likeCount.value = likeCount.value + (isLiked.value ? 1 : -1)
+		}).catch(() => {
+					uni.showToast({ title: '请先登录', icon: 'none' })
+		})
+	}
+
+	function submitComment() {
+		if (commentInput.value.length == 0) {
+			uni.showToast({ title: '请输入评论', icon: 'none' })
+			return
+		}
+		if (commentInput.value.length > 300) {
+			uni.showToast({ title: '评论最多 300 字', icon: 'none' })
+			return
+		}
+		createCheckinComment(checkinId.value, shopId.value, commentInput.value).then(() => {
+					commentInput.value = ''
+					loadComments(true)
+					uni.showToast({ title: '评论已提交', icon: 'success' })
+		}).catch(() => {
+					uni.showToast({ title: '请先登录', icon: 'none' })
+		})
+	}
+
+	function previewImages() {
+		uni.previewImage({ urls: images.value, current: coverImage.value })
+	}
+
+	function openShop() {
+		uni.navigateTo({ url: '/pages/shop-detail/shop-detail?shopId=' + shopId.value })
+	}
+
+	function openCheckin() {
+		uni.switchTab({ url: '/pages/checkin/checkin' })
+	}
+
+	function openRelated(id: number) {
+		uni.navigateTo({ url: '/pages/checkin-detail/checkin-detail?checkinId=' + id })
+	}
+
+	function loadMoreComments() {
+		loadComments(false)
+	}
+
+	function backToExplore() {
+		uni.switchTab({ url: '/pages/index/index' })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+</style>

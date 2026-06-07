@@ -1,0 +1,166 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="screen-title-block">
+				<text class="screen-kicker">Journey</text>
+				<text class="screen-title">Your {{ currentYear }} food trail</text>
+			</view>
+
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="loadJourney">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view class="journey-hero">
+				<image class="hero-image" src="/static/foodtrace-journey-map.jpg" mode="aspectFill"></image>
+				<view class="hero-overlay"></view>
+				<view class="hero-copy">
+					<text class="eyebrow">Annual Report</text>
+					<text class="hero-title">我的{{ currentYear }}美食足迹</text>
+					<text class="hero-subtitle">过去一年去过哪里，吃过什么，城市如何被你一点点点亮。</text>
+				</view>
+			</view>
+
+			<view class="skeleton-card" v-if="loading">
+				<view class="skeleton-line wide"></view>
+				<view class="skeleton-line"></view>
+			</view>
+
+			<view v-else>
+				<view class="progress-grid">
+					<view class="progress-card">
+						<text class="progress-value">{{ summary.checkinCount }}</text>
+						<text class="progress-label">打卡次数</text>
+					</view>
+					<view class="progress-card">
+						<text class="progress-value">{{ summary.cityCount }}</text>
+						<text class="progress-label">城市数量</text>
+					</view>
+					<view class="progress-card last">
+						<text class="progress-value">{{ summary.shopCount }}</text>
+						<text class="progress-label">店铺数量</text>
+					</view>
+				</view>
+
+				<view class="chip-row">
+					<text class="chip" :class="{ active: activeCity == 'all' }" @tap="selectCity('all')">全部</text>
+					<text class="chip" v-for="city in cities" :key="city.cityCode" :class="{ active: activeCity == city.cityCode }" @tap="selectCity(city.cityCode)">{{ city.cityName }}</text>
+				</view>
+
+				<view class="timeline-card">
+					<view class="section-head">
+						<text class="section-title">{{ currentYear }} 时间轴</text>
+						<text class="section-action" @tap="openReport">年度报告</text>
+					</view>
+					<view class="empty-card" v-if="timeline.length == 0">
+						<text class="empty-title">还没有足迹</text>
+						<text class="empty-desc">去发布第一条打卡，点亮你的美食地图。</text>
+					</view>
+					<view class="timeline-item" v-for="memory in timeline" :key="memory.id" @tap="openCheckin(memory.id)">
+						<view class="timeline-line">
+							<view class="timeline-dot"></view>
+						</view>
+						<view class="timeline-copy">
+							<view class="timeline-head">
+								<text class="record-name">{{ memory.shopName }}</text>
+								<text class="timeline-date">{{ memory.month }}</text>
+							</view>
+							<text class="record-desc">{{ memory.note }}</text>
+							<view class="memory-meta">
+								<text class="memory-city">{{ memory.cityName }}</text>
+								<text class="memory-distance">{{ memory.ratingOverall }} 分</text>
+							</view>
+						</view>
+					</view>
+					<button class="primary-button full" v-if="hasMore" @tap="loadMore">加载更多</button>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">成就</text>
+				</view>
+				<view class="badge-row">
+					<view class="badge-card" v-for="achievement in achievements" :key="achievement.id">
+						<text class="badge-title">{{ achievement.title }}</text>
+						<text class="collection-desc">{{ achievement.description }}</text>
+					</view>
+				</view>
+
+				<view class="report-card" @tap="openReport">
+					<text class="report-title">美食地图回顾</text>
+					<text class="report-desc">生成一张年度美食路线图，把你走过的城市和店铺串起来。</text>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getJourneySummary, getJourneyTimeline } from '../../api/journey'
+
+	type Summary = { checkinCount: number; shopCount: number; cityCount: number; imageCount: number; likeCount: number; currentYear: number }
+	type City = { cityCode: string; cityName: string; checkinCount: number; shopCount: number; lastCheckinAt: string }
+	type TimelineItem = { id: number; month: string; cityCode: string; cityName: string; shopId: number; shopName: string; note: string; imageUrl: string; ratingOverall: number; createdAt: string }
+	type Achievement = { id: string; title: string; description: string; unlocked: boolean }
+
+	const loading = ref(true)
+	const statusMessage = ref('')
+	const activeCity = ref('all')
+	const nextCursor = ref('')
+	const hasMore = ref(false)
+	const summary = ref<Summary>({ checkinCount: 0, shopCount: 0, cityCount: 0, imageCount: 0, likeCount: 0, currentYear: 2026 })
+	const cities = ref<City[]>([])
+	const timeline = ref<TimelineItem[]>([])
+	const achievements = ref<Achievement[]>([])
+	const currentYear = computed<number>(() => summary.value.currentYear)
+
+	onLoad(() => {
+		loadJourney()
+	})
+
+	function loadJourney() {
+		loading.value = true
+		statusMessage.value = ''
+		getJourneySummary().then((data) => {
+			summary.value = data.summary as Summary
+			cities.value = data.cities as City[]
+			timeline.value = data.timeline as TimelineItem[]
+			achievements.value = data.achievements as Achievement[]
+		}).catch((error) => {
+			if (error.code == 'UNAUTHORIZED') {
+				statusMessage.value = '请先登录后查看足迹'
+				return
+			}
+			statusMessage.value = '足迹加载失败，点击重试'
+		}).finally(() => {
+			loading.value = false
+		})
+	}
+
+	function selectCity(cityCode: string) {
+		activeCity.value = cityCode
+		getJourneyTimeline(cityCode, '').then((page) => {
+			timeline.value = page.items as TimelineItem[]
+			nextCursor.value = page.nextCursor as string
+			hasMore.value = page.hasMore as boolean
+		})
+	}
+
+	function loadMore() {
+		getJourneyTimeline(activeCity.value, nextCursor.value).then((page) => {
+			timeline.value = timeline.value.concat(page.items as TimelineItem[])
+			nextCursor.value = page.nextCursor as string
+			hasMore.value = page.hasMore as boolean
+		})
+	}
+
+	function openCheckin(id: number) {
+		uni.navigateTo({ url: '/pages/checkin-detail/checkin-detail?checkinId=' + id })
+	}
+
+	function openReport() {
+		uni.showToast({ title: '年度报告生成能力已预留', icon: 'none' })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+</style>

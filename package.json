@@ -1,0 +1,8 @@
+{
+  "name": "foodtrace",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "pinia": "^2.3.1"
+  }
+}

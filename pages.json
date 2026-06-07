@@ -1,0 +1,113 @@
+{
+	"pages": [
+		{
+			"path": "pages/index/index",
+			"style": {
+				"navigationBarTitleText": "探索",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/map/map",
+			"style": {
+				"navigationBarTitleText": "地图",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/checkin/checkin",
+			"style": {
+				"navigationBarTitleText": "打卡",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/shop-detail/shop-detail",
+			"style": {
+				"navigationBarTitleText": "店铺详情",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/checkin-detail/checkin-detail",
+			"style": {
+				"navigationBarTitleText": "打卡详情",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/journey/journey",
+			"style": {
+				"navigationBarTitleText": "足迹",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/profile/profile",
+			"style": {
+				"navigationBarTitleText": "我的",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		},
+		{
+			"path": "pages/profile-settings/profile-settings",
+			"style": {
+				"navigationBarTitleText": "设置",
+				"navigationBarBackgroundColor": "#F8F8F8",
+				"navigationBarTextStyle": "black"
+			}
+		}
+	],
+	"globalStyle": {
+		"navigationBarTextStyle": "black",
+		"navigationBarTitleText": "食迹",
+		"navigationBarBackgroundColor": "#F8F8F8",
+		"backgroundColor": "#F8F8F8"
+	},
+	"tabBar": {
+		"color": "#8F8580",
+		"selectedColor": "#FF5A3C",
+		"backgroundColor": "#FFFFFF",
+		"borderStyle": "white",
+		"list": [
+			{
+				"pagePath": "pages/index/index",
+				"text": "探索",
+				"iconPath": "static/tab/tab-discover.png",
+				"selectedIconPath": "static/tab/tab-discover-active.png"
+			},
+			{
+				"pagePath": "pages/map/map",
+				"text": "地图",
+				"iconPath": "static/tab/tab-map.png",
+				"selectedIconPath": "static/tab/tab-map-active.png"
+			},
+			{
+				"pagePath": "pages/checkin/checkin",
+				"text": "打卡",
+				"iconPath": "static/tab/tab-checkin.png",
+				"selectedIconPath": "static/tab/tab-checkin-active.png"
+			},
+			{
+				"pagePath": "pages/journey/journey",
+				"text": "足迹",
+				"iconPath": "static/tab/tab-journey.png",
+				"selectedIconPath": "static/tab/tab-journey-active.png"
+			},
+			{
+				"pagePath": "pages/profile/profile",
+				"text": "我的",
+				"iconPath": "static/tab/tab-profile.png",
+				"selectedIconPath": "static/tab/tab-profile-active.png"
+			}
+		]
+	},
+	"uniIdRouter": {}
+}

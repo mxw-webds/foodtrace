@@ -1,0 +1,414 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="top-nav">
+				<view class="city-pill" @tap="openCityPicker">
+					<text class="city-name">{{ city }}</text>
+					<text class="city-arrow">⌄</text>
+				</view>
+				<view class="search-pill" @tap="openSearch">
+					<text class="search-icon">⌕</text>
+					<text class="search-text">{{ searchPlaceholder }}</text>
+				</view>
+			</view>
+
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="retryLoad">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view v-if="showSearchPanel" class="search-panel">
+				<input class="search-input" v-model="searchKeyword" placeholder="搜索店铺、标签、城市" @input="onSearchInput" />
+				<view class="section-head compact-head">
+					<text class="section-title small">搜索联想</text>
+					<text class="section-action" @tap="closeSearch">收起</text>
+				</view>
+				<view class="suggestion-row" v-for="item in suggestions" :key="item.id" @tap="selectSuggestion(item)">
+					<view class="suggestion-copy">
+						<text class="suggestion-title">{{ item.title }}</text>
+						<text class="suggestion-desc">{{ item.type }} · {{ item.subtitle }}</text>
+					</view>
+				</view>
+				<view class="chip-row">
+					<text class="chip" v-for="keyword in hotSearches" :key="keyword" @tap="quickSearch(keyword)">{{ keyword }}</text>
+				</view>
+			</view>
+
+			<view v-if="showCityPanel" class="search-panel">
+				<view class="section-head compact-head">
+					<text class="section-title small">一线城市</text>
+					<text class="section-action" @tap="closeCityPicker">收起</text>
+				</view>
+				<view class="chip-row">
+					<text class="chip" v-for="item in firstTierCities" :key="item.code" :class="{ active: cityCode == item.code }" @tap="selectCity(item)">{{ item.name }}</text>
+				</view>
+				<view class="section-head compact-head">
+					<text class="section-title small">新一线城市</text>
+				</view>
+				<view class="chip-row">
+					<text class="chip" v-for="item in newFirstTierCities" :key="item.code" :class="{ active: cityCode == item.code }" @tap="selectCity(item)">{{ item.name }}</text>
+				</view>
+			</view>
+
+			<view class="screen-title-block">
+				<text class="screen-kicker">Explore</text>
+				<text class="screen-title">Find food worth going for</text>
+			</view>
+
+			<view class="chip-row">
+				<text class="chip" v-for="category in categories" :key="category" :class="{ active: activeCategory == category }" @tap="selectCategory(category)">{{ category }}</text>
+			</view>
+
+			<view class="skeleton-card" v-if="loading">
+				<view class="skeleton-line wide"></view>
+				<view class="skeleton-line"></view>
+				<view class="skeleton-photo"></view>
+			</view>
+
+			<view class="empty-card" v-else-if="emptyState.length > 0">
+				<text class="empty-title">{{ emptyState }}</text>
+				<text class="empty-desc">换个城市、分类或稍后再试，也可以去发布第一条打卡。</text>
+				<button class="primary-button full" @tap="openCheckin">去打第一卡</button>
+			</view>
+
+			<view v-else>
+				<view class="section-head">
+					<text class="section-title">附近值得吃</text>
+					<text class="section-action" @tap="openMap">查看地图</text>
+				</view>
+				<view class="feed-card compact" v-for="shop in nearbyShops" :key="shop.id" @tap="openShop(shop.id)">
+					<image class="compact-photo" :src="shop.coverUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ shop.name }}</text>
+						<text class="post-location">{{ shop.address }} · {{ shop.distanceText }}</text>
+						<view class="compact-meta">
+							<text class="rating-pill small">{{ shop.avgRating }}</text>
+							<text class="tag">{{ shop.primaryTag }}</text>
+						</view>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">最近热门</text>
+					<text class="section-action" @tap="loadTrendingMore">换一批</text>
+				</view>
+				<view class="rank-row">
+					<view class="rank-card" v-for="(shop, index) in trendingShops" :key="shop.id" :class="{ last: index == trendingShops.length - 1 }" @tap="openShop(shop.id)">
+						<text class="rank-title">{{ shop.name }}</text>
+						<text class="rank-desc">热度 {{ shop.trendingScore }} · {{ shop.reason }}</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">城市榜单</text>
+					<text class="section-action" @tap="openRanking('weekly')">全部</text>
+				</view>
+				<view class="rank-row">
+					<view class="rank-card" v-for="(ranking, index) in rankings" :key="ranking.id" :class="{ last: index == rankings.length - 1 }" @tap="openRanking(ranking.type)">
+						<text class="rank-title">{{ ranking.title }}</text>
+						<text class="rank-desc">{{ ranking.subtitle }}</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">同城食友最近去了哪里</text>
+				</view>
+				<view class="feed-card compact" v-for="post in friendsRecent" :key="post.id" @tap="openCheckinDetail(post.id)">
+					<image class="compact-photo" :src="post.imageUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ post.shopName }}</text>
+						<text class="post-location">{{ post.userName }} · {{ post.location }}</text>
+						<text class="post-review">{{ post.note }}</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">值得收藏</text>
+				</view>
+				<view class="feed-card compact" v-for="shop in worthSaving" :key="shop.id" @tap="openShop(shop.id)">
+					<image class="compact-photo" :src="shop.coverUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ shop.name }}</text>
+						<text class="post-location">{{ shop.address }} · {{ shop.reason }}</text>
+						<text class="rating-pill small">{{ shop.avgRating }}</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">最新打卡</text>
+					<text class="section-action" @tap="refreshExplore">刷新</text>
+				</view>
+				<view class="feed-card" v-for="post in filteredCheckins" :key="post.id" @tap="openCheckinDetail(post.id)">
+					<view class="post-head">
+						<image class="avatar" :src="post.avatarUrl" mode="aspectFill"></image>
+						<view class="post-user">
+							<text class="user-name">{{ post.userName }}</text>
+							<text class="post-location">{{ post.location }} · {{ post.distanceText }}</text>
+						</view>
+						<text class="rating-pill">{{ post.ratingOverall }}</text>
+					</view>
+					<image class="post-photo" :src="post.imageUrl" mode="aspectFill"></image>
+					<view class="post-body">
+						<text class="restaurant-name" @tap="openShop(post.shopId)">{{ post.shopName }}</text>
+						<text class="post-review">{{ post.note }}</text>
+						<view class="tag-row">
+							<text class="tag" v-for="tag in post.tags" :key="tag">{{ tag }}</text>
+						</view>
+					</view>
+				</view>
+
+				<button class="primary-button full" v-if="hasMore" @tap="loadMore">加载更多</button>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { getExploreHome, getExploreTrending, getLatestExploreCheckins, suggestExploreSearch } from '../../api/explore'
+	import { DEFAULT_CITY, SUPPORTED_CITIES, type SupportedCity } from '../../config/runtime'
+
+	type ShopCard = {
+		id: number
+		name: string
+		address: string
+		distanceText: string
+		avgRating: number
+		primaryTag: string
+		coverUrl: string
+		trendingScore: number
+		reason: string
+		isFavorited: boolean
+	}
+
+	type RankingCard = {
+		id: number
+		type: string
+		title: string
+		subtitle: string
+		topShopId: number
+	}
+
+	type CheckinCard = {
+		id: number
+		shopId: number
+		shopName: string
+		userName: string
+		avatarUrl: string
+		location: string
+		distanceText: string
+		ratingOverall: number
+		category: string
+		imageUrl: string
+		note: string
+		tags: string[]
+	}
+
+	type SuggestionItem = {
+		id: string
+		type: string
+		title: string
+		subtitle: string
+		targetId: number
+		cityCode: string
+	}
+
+	const city = ref(DEFAULT_CITY.name)
+	const cityCode = ref(DEFAULT_CITY.code)
+	const lat = ref(DEFAULT_CITY.lat)
+	const lng = ref(DEFAULT_CITY.lng)
+	const activeCategory = ref('推荐')
+	const searchPlaceholder = ref('搜索餐厅 / 标签 / 城市')
+	const searchKeyword = ref('')
+	const showSearchPanel = ref(false)
+	const showCityPanel = ref(false)
+	const loading = ref(true)
+	const hasMore = ref(false)
+	const nextCursor = ref('')
+	const statusMessage = ref('')
+	const emptyState = ref('')
+	const categories = ['推荐', '附近', '咖啡馆', '夜宵', '甜品', '朋友去过']
+	const hotSearches = ['咖啡 TOP10', '隐藏宝藏店', '夜宵', '拉面', '甜品']
+	const firstTierCities = SUPPORTED_CITIES.filter((item) => item.tier == 'first')
+	const newFirstTierCities = SUPPORTED_CITIES.filter((item) => item.tier == 'newFirst')
+
+	const nearbyShops = ref<ShopCard[]>([])
+	const trendingShops = ref<ShopCard[]>([])
+	const rankings = ref<RankingCard[]>([])
+	const friendsRecent = ref<CheckinCard[]>([])
+	const worthSaving = ref<ShopCard[]>([])
+	const latestCheckins = ref<CheckinCard[]>([])
+	const suggestions = ref<SuggestionItem[]>([])
+
+	const filteredCheckins = computed<CheckinCard[]>(() => {
+		if (activeCategory.value == '推荐') return latestCheckins.value
+		if (activeCategory.value == '朋友去过') return friendsRecent.value
+		if (activeCategory.value == '附近') return latestCheckins.value.filter((item) => item.tags.includes('附近热门'))
+		return latestCheckins.value.filter((item) => item.category == activeCategory.value)
+	})
+
+	onLoad(() => {
+		initExplore()
+	})
+
+	onPullDownRefresh(() => {
+		refreshExplore()
+	})
+
+	function initExplore() {
+		locateUser()
+		loadExploreHome()
+	}
+
+	function locateUser() {
+		uni.getLocation({
+			type: 'gcj02',
+			success: (res) => {
+				lat.value = res.latitude
+				lng.value = res.longitude
+				statusMessage.value = ''
+				loadExploreHome()
+			},
+			fail: () => {
+				statusMessage.value = '定位失败，当前展示杭州内容，点击重试'
+			}
+		})
+	}
+
+	function loadExploreHome() {
+		loading.value = true
+		emptyState.value = ''
+		getExploreHome({
+				cityCode: cityCode.value,
+				city: city.value,
+				lat: lat.value,
+				lng: lng.value,
+				category: activeCategory.value,
+				cursor: '',
+				pageSize: 10
+		}).then((data) => {
+				nearbyShops.value = data.nearby as ShopCard[]
+				trendingShops.value = data.trending as ShopCard[]
+				rankings.value = data.rankings as RankingCard[]
+				friendsRecent.value = data.friendsRecent as CheckinCard[]
+				worthSaving.value = data.worthSaving as ShopCard[]
+				latestCheckins.value = data.latestCheckins as CheckinCard[]
+				nextCursor.value = data.nextCursor as string
+				hasMore.value = data.hasMore as boolean
+				emptyState.value = latestCheckins.value.length == 0 && nearbyShops.value.length == 0 ? '附近还没有美食记忆' : ''
+		}).catch(() => {
+				statusMessage.value = '网络不可用，点击重试'
+				emptyState.value = '暂时无法加载 Explore'
+		}).finally(() => {
+				loading.value = false
+				uni.stopPullDownRefresh()
+		})
+	}
+
+	function refreshExplore() {
+		nextCursor.value = ''
+		loadExploreHome()
+	}
+
+	function retryLoad() {
+		statusMessage.value = ''
+		locateUser()
+		refreshExplore()
+	}
+
+	function loadMore() {
+		getLatestExploreCheckins({
+				cityCode: cityCode.value,
+				lat: lat.value,
+				lng: lng.value,
+				cursor: nextCursor.value,
+				pageSize: 10
+		}).then((page) => {
+				latestCheckins.value = latestCheckins.value.concat(page.checkins as CheckinCard[])
+				nextCursor.value = page.nextCursor as string
+				hasMore.value = page.hasMore as boolean
+		})
+	}
+
+	function loadTrendingMore() {
+		getExploreTrending({ cityCode: cityCode.value, window: '7d', pageSize: 3, offset: trendingShops.value.length }).then((shops) => {
+				trendingShops.value = shops as ShopCard[]
+		})
+	}
+
+	function selectCategory(category: string) {
+		activeCategory.value = category
+		refreshExplore()
+	}
+
+	function openSearch() {
+		showSearchPanel.value = true
+	}
+
+	function closeSearch() {
+		showSearchPanel.value = false
+	}
+
+	function onSearchInput() {
+		if (searchKeyword.value.length == 0) {
+			suggestions.value = []
+			return
+		}
+		suggestExploreSearch(searchKeyword.value, cityCode.value).then((items) => {
+				suggestions.value = items as SuggestionItem[]
+		})
+	}
+
+	function selectSuggestion(item: SuggestionItem) {
+		searchKeyword.value = item.title
+		searchPlaceholder.value = item.title
+		showSearchPanel.value = false
+		if (item.type == 'shop' && item.targetId > 0) openShop(item.targetId)
+	}
+
+	function quickSearch(keyword: string) {
+		searchKeyword.value = keyword
+		searchPlaceholder.value = keyword
+		onSearchInput()
+	}
+
+	function openCityPicker() {
+		showCityPanel.value = true
+		showSearchPanel.value = false
+	}
+
+	function closeCityPicker() {
+		showCityPanel.value = false
+	}
+
+	function selectCity(item: SupportedCity) {
+		city.value = item.name
+		cityCode.value = item.code
+		lat.value = item.lat
+		lng.value = item.lng
+		showCityPanel.value = false
+		refreshExplore()
+	}
+
+	function openRanking(type: string) {
+		uni.showToast({ title: '榜单：' + type, icon: 'none' })
+	}
+
+	function openMap() {
+		uni.switchTab({ url: '/pages/map/map' })
+	}
+
+	function openShop(shopId: number) {
+		uni.navigateTo({ url: '/pages/shop-detail/shop-detail?shopId=' + shopId })
+	}
+
+	function openCheckinDetail(checkinId: number) {
+		uni.navigateTo({ url: '/pages/checkin-detail/checkin-detail?checkinId=' + checkinId })
+	}
+
+	function openCheckin() {
+		uni.switchTab({ url: '/pages/checkin/checkin' })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+</style>

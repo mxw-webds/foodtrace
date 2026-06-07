@@ -1,0 +1,6 @@
+node_modules/
+unpackage/
+.hbuilderx/
+tmp/
+output/
+.DS_Store

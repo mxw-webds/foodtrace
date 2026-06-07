@@ -1,0 +1,81 @@
+<script setup lang="uts">
+	import { autoWechatLogin, getAuthHeader, getAuthToken } from './services/authService'
+
+	// #ifdef APP-ANDROID || APP-HARMONY
+	let firstBackTime = 0
+	// #endif
+
+	onLaunch(() => {
+		console.log('食迹 App Launch')
+		installRequestAuthInterceptor()
+		ensureLogin()
+	})
+
+	onAppShow(() => {
+		console.log('食迹 App Show')
+	})
+
+	onAppHide(() => {
+		console.log('食迹 App Hide')
+	})
+
+	function installRequestAuthInterceptor() {
+		uni.addInterceptor('request', {
+			invoke(args) {
+				const header = args.header == null ? {} : args.header
+				const authHeader = getAuthHeader()
+				args.header = Object.assign({}, header, authHeader)
+			}
+		})
+	}
+
+	function ensureLogin() {
+		if (getAuthToken().length > 0) {
+			return
+		}
+		autoWechatLogin().catch(() => {
+			uni.showToast({
+				title: '登录失败，部分功能需要登录后使用',
+				icon: 'none'
+			})
+		})
+	}
+
+	// #ifdef APP-ANDROID || APP-HARMONY
+	onLastPageBackPress(() => {
+		if (firstBackTime == 0) {
+			uni.showToast({
+				title: '再按一次退出食迹',
+				position: 'bottom'
+			})
+			firstBackTime = Date.now()
+			setTimeout(() => {
+				firstBackTime = 0
+			}, 2000)
+		} else if (Date.now() - firstBackTime < 2000) {
+			firstBackTime = Date.now()
+			uni.exit()
+		}
+	})
+
+	onExit(() => {
+		console.log('食迹 App Exit')
+	})
+	// #endif
+</script>
+
+<style>
+	page {
+		background-color: #f5f1ec;
+		color: #171412;
+		font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+	}
+
+	.uni-row {
+		flex-direction: row;
+	}
+
+	.uni-column {
+		flex-direction: column;
+	}
+</style>

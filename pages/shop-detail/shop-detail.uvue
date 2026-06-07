@@ -1,0 +1,322 @@
+<template>
+	<view class="page">
+		<view class="app">
+			<view class="status-strip" v-if="statusMessage.length > 0" @tap="loadShop">
+				<text class="status-text">{{ statusMessage }}</text>
+			</view>
+
+			<view class="skeleton-card" v-if="loading">
+				<view class="skeleton-line wide"></view>
+				<view class="skeleton-line"></view>
+				<view class="skeleton-photo"></view>
+			</view>
+
+			<view class="empty-card" v-else-if="notFound">
+				<text class="empty-title">店铺不存在或已下架</text>
+				<text class="empty-desc">换个入口试试，或回到探索页继续发现值得去的店。</text>
+				<button class="primary-button full" @tap="backToExplore">回到探索</button>
+			</view>
+
+			<view v-else>
+				<view class="shop-hero">
+					<image class="shop-hero-image" :src="coverUrl" mode="aspectFill"></image>
+					<view class="shop-hero-dim"></view>
+					<view class="shop-hero-copy">
+						<text class="screen-kicker light">{{ cityCode }}</text>
+						<text class="shop-title">{{ shopName }}</text>
+						<text class="shop-subtitle">{{ address }}</text>
+					</view>
+				</view>
+
+				<view class="stats-strip">
+					<view class="stat-item">
+						<text class="stat-value">{{ avgRatingText }}</text>
+						<text class="stat-label">综合评分</text>
+					</view>
+					<view class="stat-item">
+						<text class="stat-value">{{ checkinCount }}</text>
+						<text class="stat-label">打卡</text>
+					</view>
+					<view class="stat-item last">
+						<text class="stat-value">{{ favoriteCount }}</text>
+						<text class="stat-label">收藏</text>
+					</view>
+				</view>
+
+				<view class="action-row">
+					<view class="action-card" @tap="toggleFavorite">
+						<text class="action-title">{{ favoriteText }}</text>
+						<text class="action-desc">加入想去清单</text>
+					</view>
+					<view class="action-card" @tap="openCheckin">
+						<text class="action-title">去打卡</text>
+						<text class="action-desc">记录这一餐</text>
+					</view>
+					<view class="action-card last" @tap="openNavigation">
+						<text class="action-title">导航</text>
+						<text class="action-desc">打开地图</text>
+					</view>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">推荐菜品</text>
+				</view>
+				<view class="chip-row">
+					<text class="chip" v-for="food in foods" :key="food.id">{{ food.name }} · {{ food.count }}</text>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">店铺标签</text>
+				</view>
+				<view class="chip-row">
+					<text class="chip active" v-for="tag in tags" :key="tag.id">{{ tag.name }}</text>
+				</view>
+
+				<view class="section-head">
+					<text class="section-title">最近打卡</text>
+					<text class="section-action" @tap="cycleSort">{{ sortText }}</text>
+				</view>
+				<view class="feed-card" v-for="item in checkins" :key="item.id" @tap="openCheckinDetail(item.id)">
+					<view class="post-head">
+						<image class="avatar" :src="item.avatarUrl" mode="aspectFill"></image>
+						<view class="post-user">
+							<text class="user-name">{{ item.userName }}</text>
+							<text class="post-location">{{ item.createdAt }}</text>
+						</view>
+						<text class="rating-pill">{{ item.ratingOverall }}</text>
+					</view>
+					<image class="post-photo medium" :src="item.imageUrl" mode="aspectFill"></image>
+					<view class="post-body">
+						<text class="post-review">{{ item.note }}</text>
+					</view>
+				</view>
+
+				<button class="primary-button full" v-if="hasMore" @tap="loadMore">加载更多</button>
+
+				<view class="section-head">
+					<text class="section-title">附近相关推荐</text>
+				</view>
+				<view class="feed-card compact" v-for="shop in recommendations" :key="shop.id" @tap="openShop(shop.id)">
+					<image class="compact-photo" :src="shop.coverUrl" mode="aspectFill"></image>
+					<view class="compact-body">
+						<text class="restaurant-name">{{ shop.name }}</text>
+						<text class="post-location">{{ shop.address }} · {{ shop.distanceText }}</text>
+						<text class="rating-pill small">{{ shop.avgRating }}</text>
+					</view>
+				</view>
+			</view>
+		</view>
+	</view>
+</template>
+
+<script setup lang="uts">
+	import { favoriteShop, getShopCheckins, getShopDetail, getShopRecommendations, unfavoriteShop } from '../../api/shop'
+
+	type PopularFood = {
+		id: number
+		name: string
+		count: number
+		recommendScore: number
+	}
+
+	type ShopTag = {
+		id: number
+		name: string
+		color: string
+		count: number
+	}
+
+	type ShopCheckin = {
+		id: number
+		userName: string
+		avatarUrl: string
+		ratingOverall: number
+		note: string
+		imageUrl: string
+		likeCount: number
+		commentCount: number
+		createdAt: string
+	}
+
+	type ShopRecommendation = {
+		id: number
+		name: string
+		coverUrl: string
+		address: string
+		distanceText: string
+		avgRating: number
+	}
+
+	const shopId = ref(0)
+	const loading = ref(true)
+	const notFound = ref(false)
+	const statusMessage = ref('')
+	const shopName = ref('')
+	const cityCode = ref('')
+	const address = ref('')
+	const coverUrl = ref('')
+	const avgRating = ref(0)
+	const checkinCount = ref(0)
+	const favoriteCount = ref(0)
+	const isFavorited = ref(false)
+	const lng = ref(0)
+	const lat = ref(0)
+	const foods = ref<PopularFood[]>([])
+	const tags = ref<ShopTag[]>([])
+	const checkins = ref<ShopCheckin[]>([])
+	const recommendations = ref<ShopRecommendation[]>([])
+	const sort = ref('latest')
+	const nextCursor = ref('')
+	const hasMore = ref(false)
+	const avgRatingText = computed<string>(() => avgRating.value > 0 ? avgRating.value.toFixed(1) : '暂无')
+	const favoriteText = computed<string>(() => isFavorited.value ? '已收藏' : '收藏')
+	const sortText = computed<string>(() => sort.value == 'latest' ? '最新' : sort.value == 'popular' ? '热门' : '高分')
+
+	onLoad((query) => {
+		shopId.value = Number(query['shopId'] || query['id'] || 0)
+		loadShop()
+	})
+
+	function loadShop() {
+		if (shopId.value == 0) {
+			notFound.value = true
+			loading.value = false
+			return
+		}
+		loading.value = true
+		statusMessage.value = ''
+		getShopDetail(shopId.value).then((shop) => {
+				shopName.value = shop.name as string
+				cityCode.value = shop.cityCode as string
+				address.value = shop.address as string
+				coverUrl.value = shop.coverUrl as string
+				avgRating.value = Number(shop.avgRating)
+				checkinCount.value = Number(shop.checkinCount)
+				favoriteCount.value = Number(shop.favoriteCount)
+				isFavorited.value = shop.isFavorited as boolean
+				lng.value = Number(shop.lng)
+				lat.value = Number(shop.lat)
+				foods.value = shop.foods as PopularFood[]
+				tags.value = shop.tags as ShopTag[]
+				loadCheckins(true)
+				loadRecommendations()
+		}).catch((error) => {
+				if (error.code == 'SHOP_NOT_FOUND') {
+					notFound.value = true
+					return
+				}
+				statusMessage.value = '店铺详情加载失败，点击重试'
+		}).finally(() => {
+				loading.value = false
+		})
+	}
+
+	function loadCheckins(reset: boolean) {
+		getShopCheckins(shopId.value, sort.value as any, reset ? '' : nextCursor.value).then((page) => {
+				const items = page.items as ShopCheckin[]
+				checkins.value = reset ? items : checkins.value.concat(items)
+				nextCursor.value = page.nextCursor as string
+				hasMore.value = page.hasMore as boolean
+		})
+	}
+
+	function loadRecommendations() {
+		getShopRecommendations(shopId.value, lat.value, lng.value).then((shops) => {
+				recommendations.value = shops as ShopRecommendation[]
+		})
+	}
+
+	function toggleFavorite() {
+		const request = isFavorited.value ? unfavoriteShop(shopId.value) : favoriteShop(shopId.value)
+		request.then(() => {
+					isFavorited.value = !isFavorited.value
+					favoriteCount.value = favoriteCount.value + (isFavorited.value ? 1 : -1)
+		}).catch(() => {
+					uni.showToast({ title: '请先登录', icon: 'none' })
+		})
+	}
+
+	function openCheckin() {
+		uni.switchTab({ url: '/pages/checkin/checkin' })
+	}
+
+	function openNavigation() {
+		uni.openLocation({
+			latitude: lat.value,
+			longitude: lng.value,
+			name: shopName.value,
+			address: address.value
+		})
+	}
+
+	function openCheckinDetail(id: number) {
+		uni.navigateTo({ url: '/pages/checkin-detail/checkin-detail?checkinId=' + id })
+	}
+
+	function openShop(id: number) {
+		uni.navigateTo({ url: '/pages/shop-detail/shop-detail?shopId=' + id })
+	}
+
+	function cycleSort() {
+		if (sort.value == 'latest') sort.value = 'popular'
+		else if (sort.value == 'popular') sort.value = 'rating'
+		else sort.value = 'latest'
+		loadCheckins(true)
+	}
+
+	function loadMore() {
+		loadCheckins(false)
+	}
+
+	function backToExplore() {
+		uni.switchTab({ url: '/pages/index/index' })
+	}
+</script>
+
+<style>
+	@import "../../common/foodtrace.css";
+
+	.shop-hero {
+		position: relative;
+		height: 520rpx;
+		margin-top: 24rpx;
+		border-radius: 36rpx;
+		overflow: hidden;
+		background-color: #eee8e2;
+	}
+
+	.shop-hero-image,
+	.shop-hero-dim {
+		position: absolute;
+		width: 100%;
+		height: 100%;
+	}
+
+	.shop-hero-dim {
+		background-color: rgba(23, 20, 18, 0.32);
+	}
+
+	.shop-hero-copy {
+		position: relative;
+		height: 100%;
+		padding: 32rpx;
+		justify-content: flex-end;
+	}
+
+	.shop-title {
+		display: block;
+		margin-top: 10rpx;
+		color: #ffffff;
+		font-size: 52rpx;
+		font-weight: 900;
+		line-height: 1.08;
+	}
+
+	.shop-subtitle {
+		display: block;
+		margin-top: 12rpx;
+		color: rgba(255, 255, 255, 0.88);
+		font-size: 24rpx;
+		line-height: 1.4;
+	}
+</style>
