@@ -2,7 +2,7 @@
 
 const crypto = require('crypto')
 const https = require('https')
-const OSS = require('@alicloud/oss')
+const OSS = require('ali-oss')
 const mysql = require('mysql2/promise')
 
 let pool
@@ -58,8 +58,16 @@ function parseBody(event) {
 }
 
 function getPath(event) {
-  const rawPath = event.path || event.rawPath || '/'
-  return rawPath.replace(/^\/api\/v1/, '') || '/'
+  const pathParameters = event.pathParameters || event.path_parameters || event.path_params || {}
+  const query = getQuery(event)
+  const proxy = pathParameters.proxy || pathParameters.Proxy || query.proxy || event.proxy
+  if (proxy) {
+    const proxyPath = `/${String(proxy).replace(/^\/+/, '')}`
+    return proxyPath.replace(/^\/api\/v1/, '') || '/'
+  }
+
+  const rawPath = event.path || event.rawPath || event.requestPath || event.url || '/'
+  return String(rawPath).replace(/^\/api\/v1/, '') || '/'
 }
 
 function getMethod(event) {
@@ -67,7 +75,7 @@ function getMethod(event) {
 }
 
 function getQuery(event) {
-  return event.queryStringParameters || {}
+  return event.queryStringParameters || event.queryParameters || event.queries || event.query || {}
 }
 
 function getHeader(event, name) {
