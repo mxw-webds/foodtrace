@@ -165,6 +165,7 @@
 <script setup lang="uts">
 	import { getExploreHome, getExploreTrending, getLatestExploreCheckins, suggestExploreSearch } from '../../api/explore'
 	import { DEFAULT_CITY, SUPPORTED_CITIES, type SupportedCity } from '../../config/runtime'
+	import { locateUserLocation, readCachedLocation, saveSelectedCity } from '../../services/locationService'
 
 	type ShopCard = {
 		id: number
@@ -254,22 +255,25 @@
 	})
 
 	function initExplore() {
+		const cached = readCachedLocation()
+		city.value = cached.cityName
+		cityCode.value = cached.cityCode
+		lat.value = cached.lat
+		lng.value = cached.lng
 		locateUser()
-		loadExploreHome()
 	}
 
 	function locateUser() {
-		uni.getLocation({
-			type: 'gcj02',
-			success: (res) => {
-				lat.value = res.latitude
-				lng.value = res.longitude
+		locateUserLocation().then((location) => {
+				city.value = location.cityName
+				cityCode.value = location.cityCode
+				lat.value = location.lat
+				lng.value = location.lng
 				statusMessage.value = ''
 				loadExploreHome()
-			},
-			fail: () => {
-				statusMessage.value = '定位失败，当前展示杭州内容，点击重试'
-			}
+		}).catch(() => {
+				statusMessage.value = '定位失败，已展示上次城市内容，点击重试'
+				loadExploreHome()
 		})
 	}
 
@@ -380,10 +384,11 @@
 	}
 
 	function selectCity(item: SupportedCity) {
-		city.value = item.name
-		cityCode.value = item.code
-		lat.value = item.lat
-		lng.value = item.lng
+		const location = saveSelectedCity(item)
+		city.value = location.cityName
+		cityCode.value = location.cityCode
+		lat.value = location.lat
+		lng.value = location.lng
 		showCityPanel.value = false
 		refreshExplore()
 	}

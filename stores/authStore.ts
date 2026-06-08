@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { autoWechatLogin, clearAuthSession, getAuthToken, getAuthUser } from '../services/authService'
 import type { AuthUser } from '../types/auth'
+import type { ApiError } from '../types/common'
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
@@ -23,7 +24,8 @@ export const useAuthStore = defineStore('auth', {
         this.token = session.token
         this.user = session.user
       } catch (error) {
-        this.errorMessage = '登录失败'
+        const apiError = error as ApiError
+        this.errorMessage = apiError.message || apiError.code || '登录失败'
       } finally {
         this.loggingIn = false
       }

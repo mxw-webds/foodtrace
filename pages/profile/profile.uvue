@@ -182,9 +182,9 @@
 			needLogin.value = false
 			uni.showToast({ title: '登录成功', icon: 'success' })
 			loadProfile()
-		}).catch(() => {
+		}).catch((error) => {
 			needLogin.value = true
-			statusMessage.value = '登录失败，点击下方按钮重试'
+			statusMessage.value = error.message || error.code || '登录失败，点击下方按钮重试'
 		}).finally(() => {
 			loggingIn.value = false
 		})

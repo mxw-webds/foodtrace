@@ -17,9 +17,15 @@ function getAuthHeader(): Record<string, string> {
 
 export function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   return new Promise((resolve, reject) => {
+    const method = options.method || 'GET'
+    let requestPath = path
+    if (method !== 'GET' && options.data != null) {
+      const separator = requestPath.includes('?') ? '&' : '?'
+      requestPath = `${requestPath}${separator}__payload=${encodeURIComponent(JSON.stringify(options.data))}`
+    }
     uni.request({
-      url: `${API_BASE}${path}`,
-      method: options.method || 'GET',
+      url: `${API_BASE}${requestPath}`,
+      method,
       data: options.data,
       header: {
         'Content-Type': 'application/json',

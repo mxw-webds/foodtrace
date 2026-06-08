@@ -87,6 +87,7 @@
 
 <script setup lang="uts">
 	import { getCheckinTags, publishCheckin, searchShops, uploadCheckinImage } from '../../services/checkinService'
+	import { locateUserLocation, readCachedLocation } from '../../services/locationService'
 
 	type Shop = {
 		id: number
@@ -141,12 +142,16 @@
 	})
 
 	function locateUser() {
-		uni.getLocation({
-			type: 'gcj02',
-			success: (res) => {
-				lat.value = res.latitude
-				lng.value = res.longitude
-			}
+		const cached = readCachedLocation()
+		cityCode.value = cached.cityCode
+		lat.value = cached.lat
+		lng.value = cached.lng
+		locateUserLocation().then((location) => {
+				cityCode.value = location.cityCode
+				lat.value = location.lat
+				lng.value = location.lng
+		}).catch(() => {
+				// Keep cached/default location so shop search still has a usable city.
 		})
 	}
 

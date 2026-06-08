@@ -1,4 +1,4 @@
-export const API_BASE = 'https://api.foodtrace.example.com/api/v1'
+export const API_BASE = 'https://62b1e93635d04ced940c8fae1ce09661-cn-hangzhou.alicloudapi.com/api/v1'
 
 export const DEFAULT_CITY = {
   code: 'hangzhou',

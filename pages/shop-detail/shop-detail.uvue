@@ -21,6 +21,9 @@
 				<view class="shop-hero">
 					<image class="shop-hero-image" :src="coverUrl" mode="aspectFill"></image>
 					<view class="shop-hero-dim"></view>
+					<view class="favorite-float" :class="{ active: isFavorited }" @tap.stop="toggleFavorite">
+						<text class="favorite-float-text">{{ favoriteButtonText }}</text>
+					</view>
 					<view class="shop-hero-copy">
 						<text class="screen-kicker light">{{ cityCode }}</text>
 						<text class="shop-title">{{ shopName }}</text>
@@ -170,6 +173,7 @@
 	const hasMore = ref(false)
 	const avgRatingText = computed<string>(() => avgRating.value > 0 ? avgRating.value.toFixed(1) : '暂无')
 	const favoriteText = computed<string>(() => isFavorited.value ? '已收藏' : '收藏')
+	const favoriteButtonText = computed<string>(() => isFavorited.value ? '已收藏' : '收藏店铺')
 	const sortText = computed<string>(() => sort.value == 'latest' ? '最新' : sort.value == 'popular' ? '热门' : '高分')
 
 	onLoad((query) => {
@@ -301,6 +305,30 @@
 		height: 100%;
 		padding: 32rpx;
 		justify-content: flex-end;
+	}
+
+	.favorite-float {
+		position: absolute;
+		top: 24rpx;
+		right: 24rpx;
+		z-index: 2;
+		padding: 14rpx 22rpx;
+		border-radius: 999rpx;
+		background-color: rgba(255, 255, 255, 0.94);
+	}
+
+	.favorite-float.active {
+		background-color: #ff5a3c;
+	}
+
+	.favorite-float-text {
+		color: #171412;
+		font-size: 24rpx;
+		font-weight: 900;
+	}
+
+	.favorite-float.active .favorite-float-text {
+		color: #ffffff;
 	}
 
 	.shop-title {

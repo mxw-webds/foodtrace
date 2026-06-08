@@ -63,6 +63,7 @@
 <script setup lang="uts">
 	import { getMapShops } from '../../api/map'
 	import { DEFAULT_CITY, TENCENT_MAP_SUBKEY } from '../../config/runtime'
+	import { locateUserLocation, readCachedLocation } from '../../services/locationService'
 
 	type MapFilter = { label: string; value: string }
 	type MapPlace = {
@@ -102,6 +103,8 @@
 	const cityCode = ref(DEFAULT_CITY.code)
 	const lat = ref(DEFAULT_CITY.lat)
 	const lng = ref(DEFAULT_CITY.lng)
+	const userLat = ref(DEFAULT_CITY.lat)
+	const userLng = ref(DEFAULT_CITY.lng)
 	const loading = ref(true)
 	const statusMessage = ref('')
 	const places = ref<MapPlace[]>([])
@@ -136,23 +139,29 @@
 	})
 
 	function locateAndLoad() {
-		uni.getLocation({
-			type: 'gcj02',
-			success: (res) => {
-				lat.value = res.latitude
-				lng.value = res.longitude
+		const cached = readCachedLocation()
+		cityCode.value = cached.cityCode
+		lat.value = cached.lat
+		lng.value = cached.lng
+		userLat.value = cached.lat
+		userLng.value = cached.lng
+		locateUserLocation().then((location) => {
+				cityCode.value = location.cityCode
+				lat.value = location.lat
+				lng.value = location.lng
+				userLat.value = location.lat
+				userLng.value = location.lng
+				statusMessage.value = ''
 				loadPlaces()
-			},
-			fail: () => {
-				statusMessage.value = '定位失败，已展示默认城市地图，点击重试'
+		}).catch(() => {
+				statusMessage.value = '定位失败，已展示上次城市地图，点击重试'
 				loadPlaces()
-			}
 		})
 	}
 
 	function loadPlaces() {
 		loading.value = true
-		getMapShops({ cityCode: cityCode.value, lat: lat.value, lng: lng.value, radius: 5000, filter: activeFilter.value }).then((shops) => {
+		getMapShops({ cityCode: cityCode.value, lat: userLat.value, lng: userLng.value, radius: 5000, filter: activeFilter.value }).then((shops) => {
 			places.value = shops as MapPlace[]
 			selectedName.value = places.value.length > 0 ? places.value[0].name : ''
 		}).catch(() => {

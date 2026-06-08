@@ -7,8 +7,40 @@ const mysql = require('mysql2/promise')
 
 let pool
 
+function makeAppError(code, message, statusCode = 500) {
+  const error = new Error(message)
+  error.code = code
+  error.statusCode = statusCode
+  return error
+}
+
+function normalizeEvent(rawEvent) {
+  if (Buffer.isBuffer(rawEvent)) {
+    try {
+      return JSON.parse(rawEvent.toString('utf8'))
+    } catch (error) {
+      console.error('failed_to_parse_buffer_event', error)
+      return {}
+    }
+  }
+  if (typeof rawEvent === 'string') {
+    try {
+      return JSON.parse(rawEvent)
+    } catch (error) {
+      console.error('failed_to_parse_string_event', error)
+      return {}
+    }
+  }
+  return rawEvent || {}
+}
+
 function getPool() {
   if (!pool) {
+    const requiredEnv = ['RDS_HOST', 'RDS_USER', 'RDS_PASSWORD', 'RDS_DATABASE']
+    const missingEnv = requiredEnv.filter((key) => !process.env[key])
+    if (missingEnv.length > 0) {
+      throw makeAppError('DB_CONFIG_MISSING', `missing env: ${missingEnv.join(', ')}`)
+    }
     pool = mysql.createPool({
       host: process.env.RDS_HOST,
       port: Number(process.env.RDS_PORT || 3306),
@@ -47,35 +79,139 @@ function fail(traceId, statusCode, code, message) {
   return response(statusCode, traceId, null, { code, message })
 }
 
+function failFromError(traceId, error) {
+  const statusCode = Number(error.statusCode || error.status || 500)
+  const code = error.code || error.name || 'INTERNAL_ERROR'
+  const message = process.env.DEBUG_ERRORS === 'true'
+    ? `${error.message || 'internal error'}`
+    : 'internal error'
+  return fail(traceId, statusCode, code, message)
+}
+
 function parseBody(event) {
-  if (!event.body) return {}
+  const query = getQuery(event)
+  if (!event.body) {
+    if (query.__payload) {
+      try {
+        return JSON.parse(query.__payload)
+      } catch (error) {
+        return {}
+      }
+    }
+    return {}
+  }
   if (typeof event.body === 'object') return event.body
   try {
     return JSON.parse(event.body)
   } catch (error) {
+    if (query.__payload) {
+      try {
+        return JSON.parse(query.__payload)
+      } catch (payloadError) {
+        return {}
+      }
+    }
     return {}
   }
 }
 
+function normalizeRoutePath(rawPath) {
+  if (!rawPath) return ''
+  let path = String(rawPath).trim()
+  if (!path) return ''
+  if (/^https?:\/\//i.test(path)) {
+    try {
+      path = new URL(path).pathname
+    } catch (error) {
+      path = path.replace(/^https?:\/\/[^/]+/i, '')
+    }
+  }
+  path = path.split('?')[0]
+  path = `/${path.replace(/^\/+/, '')}`
+  path = path.replace(/^\/api\/v1(?=\/|$)/, '') || '/'
+  if (path.length > 1) {
+    path = path.replace(/\/+$/, '')
+  }
+  const segments = path.split('/').filter(Boolean)
+  if (segments.length > 1 && segments.length % 2 === 0) {
+    const middle = segments.length / 2
+    const left = segments.slice(0, middle).join('/')
+    const right = segments.slice(middle).join('/')
+    if (left === right) {
+      path = `/${left}`
+    }
+  }
+  return path
+}
+
 function getPath(event) {
-  const pathParameters = event.pathParameters || event.path_parameters || event.path_params || {}
+  const pathParameters = event.pathParameters || event.path_parameters || event.path_params || event.pathParams || {}
   const query = getQuery(event)
-  const proxy = pathParameters.proxy || pathParameters.Proxy || query.proxy || event.proxy
-  if (proxy) {
-    const proxyPath = `/${String(proxy).replace(/^\/+/, '')}`
-    return proxyPath.replace(/^\/api\/v1/, '') || '/'
+  const parameters = event.parameters || event.params || {}
+  const headers = event.headers || {}
+
+  const rawPath =
+    event.path ||
+    event.rawPath ||
+    event.requestPath ||
+    event.requestURI ||
+    event.requestUri ||
+    event.requestUrl ||
+    event.url ||
+    event.requestContext?.path ||
+    event.requestContext?.http?.path ||
+    headers['x-ca-request-path'] ||
+    headers['X-Ca-Request-Path'] ||
+    headers['x-original-uri'] ||
+    headers['X-Original-Uri']
+  const normalizedRawPath = normalizeRoutePath(rawPath)
+  if (normalizedRawPath && normalizedRawPath !== '/') {
+    return normalizedRawPath
   }
 
-  const rawPath = event.path || event.rawPath || event.requestPath || event.url || '/'
-  return String(rawPath).replace(/^\/api\/v1/, '') || '/'
+  const proxy =
+    pathParameters.proxy ||
+    pathParameters.Proxy ||
+    pathParameters['[proxy]'] ||
+    parameters.proxy ||
+    parameters.Proxy ||
+    parameters['[proxy]'] ||
+    query.proxy ||
+    event.proxy
+  if (proxy) {
+    return normalizeRoutePath(proxy)
+  }
+
+  return normalizedRawPath || '/'
 }
 
 function getMethod(event) {
-  return (event.httpMethod || event.requestContext?.http?.method || 'GET').toUpperCase()
+  return (event.httpMethod || event.method || event.requestContext?.http?.method || 'GET').toUpperCase()
 }
 
 function getQuery(event) {
-  return event.queryStringParameters || event.queryParameters || event.queries || event.query || {}
+  return event.queryStringParameters || event.queryParameters || event.queries || event.query || event.parameters || {}
+}
+
+function logRouteDebug(event, method, path) {
+  try {
+    console.log('route_debug', JSON.stringify({
+      method,
+      path,
+      keys: Object.keys(event || {}),
+      pathParameters: event.pathParameters || event.path_parameters || event.path_params || event.pathParams,
+      parameters: event.parameters || event.params,
+      query: getQuery(event),
+      rawPath: event.rawPath,
+      pathField: event.path,
+      requestPath: event.requestPath,
+      requestURI: event.requestURI || event.requestUri,
+      requestUrl: event.requestUrl || event.url,
+      requestContext: event.requestContext
+    }))
+  } catch (error) {
+    console.error('route_debug_failed', error)
+  }
 }
 
 function getHeader(event, name) {
@@ -172,14 +308,30 @@ async function exchangeWechatSession(code) {
 
 async function wechatLogin(event, traceId) {
   const body = parseBody(event)
-  if (!body.code) return fail(traceId, 400, 'VALIDATION_ERROR', 'code is required')
+  const query = getQuery(event)
+  const parameters = event.parameters || event.params || {}
+  const code = body.code || query.code || parameters.code || event.code
+  if (!code) {
+    if (process.env.DEBUG_ERRORS === 'true') {
+      console.log('wechat_login_missing_code', JSON.stringify({
+        body,
+        query,
+        parameters,
+        keys: Object.keys(event || {})
+      }))
+    }
+    return fail(traceId, 400, 'VALIDATION_ERROR', 'code is required')
+  }
 
   let session
   try {
-    session = await exchangeWechatSession(body.code)
+    session = await exchangeWechatSession(code)
   } catch (error) {
     console.error(error)
-    return fail(traceId, 502, 'WECHAT_LOGIN_FAILED', '微信登录失败')
+    const message = process.env.DEBUG_ERRORS === 'true'
+      ? `微信登录失败: ${error.message || 'unknown error'}`
+      : '微信登录失败'
+    return fail(traceId, 502, 'WECHAT_LOGIN_FAILED', message)
   }
   const db = getPool()
   await db.execute(
@@ -1358,7 +1510,8 @@ async function createComment(event, traceId) {
   return ok(traceId, { id: result.insertId, auditStatus }, 201)
 }
 
-exports.handler = async (event) => {
+exports.handler = async (rawEvent) => {
+  const event = normalizeEvent(rawEvent)
   const traceId = makeTraceId(event)
   const method = getMethod(event)
   const path = getPath(event)
@@ -1416,9 +1569,10 @@ exports.handler = async (event) => {
     const checkinRecommendationsMatch = path.match(/^\/checkins\/(\d+)\/recommendations$/)
     if (checkinRecommendationsMatch && method === 'GET') return await listRelatedCheckins(event, traceId, Number(checkinRecommendationsMatch[1]))
 
+    logRouteDebug(event, method, path)
     return fail(traceId, 404, 'ROUTE_NOT_FOUND', `${method} ${path} not found`)
   } catch (error) {
     console.error(error)
-    return fail(traceId, 500, 'INTERNAL_ERROR', 'internal error')
+    return failFromError(traceId, error)
   }
 }
